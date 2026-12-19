@@ -89,7 +89,7 @@ The Twitch player is the real embed iframe in the DOM. Three.js `CSS3DRenderer` 
 
 ### Screen layout
 
-- **Top bar**: the site name, the channel name (click it, type another channel or twitch.tv URL, press Enter to switch rooms), live/offline status and your Twitch sign-in. Nothing else.
+- **Top bar**: the site name on the left, your Twitch sign-in on the right, and a **channel search bar** in the middle. It shows "Watching", the current channel and its live/offline state. Click it, type another channel or twitch.tv URL, and press Enter or the magnifying-glass button to switch rooms.
 - **Everything else is in the hall.** Top left: the chat connection state. Bottom left: the hotkey list, which shows each toggle's current state. Press **H** to hide it. The viewer count is on the scoreboards in the room.
 - Chat appears only in the 3D world: on the chat display beside the screen and as speech bubbles.
 
@@ -99,7 +99,7 @@ All hotkeys work from anywhere in the hall: you don't need to point at anything.
 
 | Key | Does |
 |---|---|
-| Click the hall | Mouse-look (no button held, crosshair in the centre). **Esc** gives the cursor back |
+| Click the hall | Mouse-look (no button held). **Esc** gives the cursor back |
 | **WASD** / arrows | Walk and strafe; **←/→** turn |
 | **Shift** | Run |
 | **Space** | Jump, about 1.2 m: enough to get onto the stage |
@@ -135,7 +135,7 @@ They load straight from Twitch's image CDN, which allows this. The box art updat
 **You start in Screen view, so your first click starts the stream.** The camera opens square-on with the screen filling the view, so your first click lands on the player's ▶. Straight after that click, the hall takes keyboard focus back, so the hotkeys work at once. It also captures the mouse for looking around, where the browser allows that straight after a click in the player. If it doesn't, click the hall once more. Later clicks on the player (after Esc, to use its controls) are left alone.
 
 **Starting the stream takes one click on ▶.** While the player is on the 3D screen, Twitch's embed starts playing only when you click the player itself. It refuses autoplay and scripted play/pause unless the player is flat and fully uncovered, and it pauses autoplayed video as soon as that stops being true. A stream started by your click keeps playing as you walk around. The app never fakes that click, so:
-- when a room opens and nothing is playing, a notice asks you to click ▶ on the screen;
+- when a room opens and nothing is playing, a **step-by-step guide** appears at the bottom of the view. Step 1 is "press Esc to get your mouse cursor back", ticked off automatically once the cursor is free. Step 2 is "click the ▶ on the big screen", and a pulsing "Click ▶ here" ring sits right over the player's ▶. If you've turned away, it tells you to press R to face the screen. The guide replaces the hotkey list while it is up, takes no clicks itself, and disappears with a "Playing!" message as soon as the stream starts;
 - **P** when nothing is playing frees the cursor and moves you to Theatre view, so you can click ▶ straight away;
 - **P** while playing pauses by unloading the player, and **P** again reloads it and asks for the click. For a live stream, that resumes at live;
 - **M** mutes and unmutes directly, which Twitch allows.

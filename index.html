@@ -9,11 +9,14 @@
   <body>
     <header id="topbar">
       <div class="brand">Twitch 3D <span id="mode-badge" class="badge"></span></div>
-      <form id="channel-form" autocomplete="off" title="Type a channel name or twitch.tv URL and press Enter to switch rooms">
-        <input id="channel-input" type="text" placeholder="Channel name or URL" aria-label="Twitch channel name or URL" spellcheck="false" />
+      <form id="channel-form" role="search" autocomplete="off" title="Search for a Twitch channel (name or twitch.tv URL) and press Enter to switch rooms">
+        <label for="channel-input" class="search-label">Watching</label>
+        <input id="channel-input" type="text" placeholder="Search a Twitch channel…" aria-label="Twitch channel name or URL" spellcheck="false" />
         <span id="live-badge" class="badge"></span>
+        <button id="channel-go" type="submit" aria-label="Open channel" title="Open channel">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
+        </button>
       </form>
-      <span class="spacer"></span>
       <span id="auth-area"></span>
     </header>
     <main id="stage-area">
@@ -22,7 +25,16 @@
       <div id="hud" hidden>
         <span id="chat-state" class="badge"></span>
       </div>
-      <div id="crosshair" hidden></div>
+      <div id="play-target" hidden aria-hidden="true"><span>Click ▶ here</span></div>
+      <div id="play-guide" hidden role="status" aria-live="polite">
+        <div class="pg-title">▶ The stream isn't playing yet</div>
+        <p class="pg-why">Twitch only starts a stream from a real click on its player. Two quick steps:</p>
+        <ol>
+          <li id="pg-step1"><span class="pg-num">1</span><span class="pg-text">Press <kbd>Esc</kbd> to get your mouse cursor back</span></li>
+          <li id="pg-step2"><span class="pg-num">2</span><span class="pg-text" id="pg-step2-text">Click the <b>▶</b> in the middle of the big screen</span></li>
+        </ol>
+        <p class="pg-foot">Shortcut: press <kbd>P</kbd> to free your mouse and face the screen in one go.</p>
+      </div>
       <div id="toast" hidden></div>
       <div id="hotkeys" hidden></div>
       <form id="chat-send" hidden>

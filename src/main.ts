@@ -23,7 +23,11 @@ const el = {
   playerLayer: $('player-layer'),
   playerMount: $('player-mount'),
   banner: $('banner'),
-  crosshair: $('crosshair'),
+  playGuide: $('play-guide'),
+  playTarget: $('play-target'),
+  pgStep1: $('pg-step1'),
+  pgStep2: $('pg-step2'),
+  pgStep2Text: $('pg-step2-text'),
   toast: $('toast'),
   hud: $('hud'),
   hotkeys: $('hotkeys'),
@@ -319,6 +323,9 @@ function handleEvent(token: number, e: RoomEvent) {
 // ------------------------------------------------------------------ open / switch rooms
 function teardown() {
   state.roomToken++;
+  needsClick = false;
+  el.playGuide.hidden = el.playTarget.hidden = true;
+  document.body.classList.remove('guiding');
   source?.stop();
   source = null;
   player.destroy();
@@ -352,7 +359,7 @@ async function openRoom(login: string | null) {
     renderInfo();
     return;
   }
-  setBadge(el.modeBadge, login ? 'Real Twitch mode' : '', 'ok');
+  setBadge(el.modeBadge, '', '');
   if (!login) { renderInfo(); return; }
   renderInfo();
 
@@ -392,7 +399,16 @@ async function openRoom(login: string | null) {
 
 // ------------------------------------------------------------------ UI wiring
 el.channelInput.addEventListener('focus', () => el.channelInput.select());
-el.channelInput.addEventListener('blur', () => renderInfo());
+// Clicking anywhere on the search pill (not the button) puts the cursor in it.
+el.channelForm.addEventListener('mousedown', (e) => {
+  if ((e.target as HTMLElement).closest('input')) return;
+  // Keep focus (and the typed text) in the box; the button still submits on click.
+  e.preventDefault();
+  if ((e.target as HTMLElement).closest('button')) return;
+  el.channelInput.focus();
+});
+// Leaving the box shows the current channel again, unless focus moved to the search button.
+el.channelInput.addEventListener('blur', (e) => { if (!el.channelForm.contains(e.relatedTarget as Node | null)) renderInfo(); });
 el.channelForm.addEventListener('submit', (e) => {
   e.preventDefault();
   // Read the typed name before blurring: blur re-renders the box with the current channel.
@@ -494,7 +510,39 @@ function promptClick(frame: boolean) {
     controls.release(); // the cursor must be free to click the player
     screenView();
   }
-  setBanner(CLICK_PROMPT, 'info');
+  needsClick = true;
+  updatePlayGuide();
+}
+
+// ---- The play guide: walks you through starting the stream, one step at a time.
+let needsClick = false;
+const ndc = new THREE.Vector3();
+
+function updatePlayGuide() {
+  // Stop guiding once it plays, or when there's nothing to play.
+  if (needsClick && (state.demo || !state.channel || player.stopped || state.live === false || el.playerLayer.hidden)) needsClick = false;
+  if (needsClick && player.ready && player.isPlaying()) {
+    needsClick = false;
+    toast('▶ Playing! Click the hall to look around again');
+  }
+  el.playGuide.hidden = !needsClick;
+  document.body.classList.toggle('guiding', needsClick);
+  if (!needsClick) { el.playTarget.hidden = true; return; }
+  const locked = controls.locked;
+  // Where the player's ▶ is (the middle of the screen), if it's in view.
+  ndc.copy(screenCenter).project(camera);
+  const inView = el.playerLayer.style.visibility !== 'hidden' && ndc.z < 1 && Math.abs(ndc.x) < 0.9 && Math.abs(ndc.y) < 0.9;
+  el.pgStep1.className = locked ? 'active' : 'done';
+  el.pgStep2.className = locked ? '' : 'active';
+  el.pgStep2Text.innerHTML = inView || locked
+    ? 'Click the <b>▶</b> in the middle of the big screen'
+    : 'Press <kbd>R</kbd> to face the screen, then click the <b>▶</b>';
+  el.playTarget.hidden = locked || !inView;
+  if (!el.playTarget.hidden) {
+    const r = el.stage.getBoundingClientRect();
+    el.playTarget.style.left = `${((ndc.x + 1) / 2) * r.width}px`;
+    el.playTarget.style.top = `${((1 - ndc.y) / 2) * r.height}px`;
+  }
 }
 
 /** A few seconds after the player is ready, if nothing is playing, say how to start it. */
@@ -517,6 +565,8 @@ function playPause() {
     clearTimeout(promptTimer);
     player.stop(['Stream paused', 'Press P to play']);
     clearStreamBanner();
+    needsClick = false;
+    updatePlayGuide();
     toast('Stream paused');
   } else {
     promptClick(true);
@@ -678,9 +728,9 @@ function updatePlayerVisibility() {
   if (hall.screenMesh.material !== mat) hall.screenMesh.material = mat;
 }
 
-controls.onLockChange = (locked) => {
-  el.crosshair.hidden = !locked;
+controls.onLockChange = () => {
   renderHotkeys();
+  updatePlayGuide();
 };
 
 let lastFalloff = 0;
@@ -721,6 +771,7 @@ function frame(t: number) {
     renderHotkeys();
     if (player.ready && player.isPlaying()) clearStreamBanner();
   } // stream state changes on its own
+  if (needsClick) updatePlayGuide(); // follows the camera, so the ring stays on the ▶
   updateFalloff(t);
 }
 
