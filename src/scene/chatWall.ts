@@ -13,7 +13,7 @@ export class ChatWall {
   readonly texture: THREE.CanvasTexture;
   private dirty = true;
   private messages: readonly ChatMessage[] = [];
-  private header = 'Twitch 3D';
+  private header = 'ttv_space';
   private state: ChatState = 'idle';
 
   constructor(mesh: THREE.Mesh) {

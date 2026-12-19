@@ -162,7 +162,7 @@ export function buildHall(): Hall {
   const frame = new THREE.Mesh(new THREE.BoxGeometry(SCREEN.width + 0.4, SCREEN.height + 0.4, 0.2), mat(0x111111, 0.4, 0.3));
   frame.position.set(0, SCREEN.centerY, SCREEN.z - 0.12);
   group.add(frame);
-  const screenPlaceholder = new THREE.MeshBasicMaterial({ map: labelTexture(['Twitch 3D', 'Open a channel to put its stream on this screen.']) });
+  const screenPlaceholder = new THREE.MeshBasicMaterial({ map: labelTexture(['ttv_space', 'Open a channel to put its stream on this screen.']) });
   const screenHole = new THREE.MeshBasicMaterial({ color: 0x000000, opacity: 0, blending: THREE.NoBlending, fog: false, toneMapped: false });
   const screenMesh = new THREE.Mesh(new THREE.PlaneGeometry(SCREEN.width, SCREEN.height), screenPlaceholder);
   screenMesh.position.set(0, SCREEN.centerY, SCREEN.z);

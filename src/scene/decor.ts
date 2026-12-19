@@ -623,7 +623,7 @@ export class Decor {
       c.fillStyle = '#1b0f26'; c.fillRect(0, 0, 1024, 152);
       c.textAlign = 'center'; c.textBaseline = 'middle';
       c.fillStyle = '#ffe9b8'; c.shadowColor = '#ffb347'; c.shadowBlur = 22;
-      const t = display ? display.toUpperCase() : 'TWITCH 3D';
+      const t = display ? display.toUpperCase() : 'TTV_SPACE';
       fitText(c, t, 940, 96, 900);
       c.fillText(t, 512, 80);
     });
