@@ -3,7 +3,7 @@ import './style.css';
 import { parseChannel } from '../shared/channel';
 import { HALL_SEATS, type ChannelInfo, type ChatState, type Participant, type RoomEvent } from '../shared/types';
 import { ChatStore } from './chat/store';
-import { ServerRoomSource, type RoomSource } from './chat/source';
+import { TwitchRoomSource, type RoomSource } from './chat/source';
 import { DemoSource, DEMO_PARTICIPANTS, DEMO_SELF } from './demo';
 import { buildHall, CHAT_DISPLAY, EYE, SCREEN, START, seatViewpoint } from './scene/hall';
 import { WalkControls, isTyping } from './scene/controls';
@@ -38,7 +38,7 @@ const el = {
 };
 
 // ------------------------------------------------------------------ state
-interface ServerConfig { configured: boolean; chatSend: boolean; user: { id: string; login: string; displayName: string } | null }
+interface ServerConfig { configured: boolean; chatSend: boolean; user: { id: string; login: string; displayName: string } | null; eventsubUrl?: string }
 let config: ServerConfig = { configured: false, chatSend: false, user: null };
 const params = new URLSearchParams(location.search);
 const state = {
@@ -386,7 +386,7 @@ async function openRoom(login: string | null) {
     onOffline: () => { if (token === state.roomToken) { state.live = false; renderInfo(); } },
     onError: (msg) => setBanner(msg, 'bad'),
   });
-  source = new ServerRoomSource(login);
+  source = new TwitchRoomSource(login, { configured: config.configured, signedIn: !!config.user, eventsubUrl: config.eventsubUrl });
   source.start((e) => handleEvent(token, e));
 }
 
@@ -425,11 +425,11 @@ async function toggleJoin() {
     if (joining) setTimeout(goToSeat, 50);
     return;
   }
-  const path = state.joined ? '/api/hall/leave' : '/api/hall/join';
-  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel: state.channel }) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) setBanner(j.message ?? `Could not join (${r.status})`, 'bad');
-  else if (!state.joined) setTimeout(goToSeat, 300);
+  if (!(source instanceof TwitchRoomSource)) return;
+  const joining = !state.joined;
+  const r = joining ? await source.join() : await source.leave();
+  if (!r.ok) setBanner(r.message ?? 'Could not join the hall', 'bad');
+  else if (joining) setTimeout(goToSeat, 300);
 }
 
 function mySeat(): number | null {

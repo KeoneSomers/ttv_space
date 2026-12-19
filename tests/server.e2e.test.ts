@@ -1,11 +1,13 @@
 // End-to-end: runs the real server against a mock Twitch (OAuth + Helix + EventSub WS).
-// Proves sign-in, channel validation, EventSub subscription, chat relay over SSE,
-// moderation relay, hall presence, and resubscribe after a dropped socket.
+// Proves sign-in with an encrypted cookie session, channel validation, EventSub
+// subscriptions for a browser-held socket, chat + moderation mapping, hall presence,
+// and resubscribe after a dropped socket.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import http from 'node:http';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { WebSocketServer, type WebSocket } from 'ws';
 import path from 'node:path';
+import { EventSubClient, mapChatEvent, SubscribeError } from '../shared/eventsub';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(fn: () => boolean, ms = 8000) {
@@ -113,6 +115,8 @@ describe('server against mock Twitch', () => {
     const r2 = await fetch(`${api}/auth/callback?code=abc&state=${state}`, { redirect: 'manual', headers: { cookie } });
     expect(r2.status).toBe(302);
     expect(r2.headers.get('location')).toBe('/?channel=streamer');
+    // The session lives in the cookie, so signing in issues a new one.
+    cookie = r2.headers.get('set-cookie')!.split(';')[0];
     const cfg = await (await fetch(`${api}/api/config`, { headers: { cookie } })).json();
     expect(cfg.user).toEqual({ id: '42', login: 'viewer', displayName: 'Viewer' });
     expect(JSON.stringify(cfg)).not.toContain('user-token');
@@ -124,61 +128,75 @@ describe('server against mock Twitch', () => {
     expect(ok).toMatchObject({ id: '100', live: true, viewerCount: 777 });
   });
 
-  it('relays EventSub chat + moderation over SSE, presence on join, and resubscribes after a drop', async () => {
-    const ctrl = new AbortController();
-    const res = await fetch(`${api}/api/events?channel=streamer`, { headers: { cookie }, signal: ctrl.signal });
+  it('keeps the session in an encrypted cookie that cannot be forged', async () => {
+    expect(cookie).toMatch(/^t3d_s=/);
+    expect(decodeURIComponent(cookie)).not.toContain('user-token');
+    const forged = cookie.slice(0, -4) + (cookie.endsWith('AAAA') ? 'BBBB' : 'AAAA');
+    const cfg = await (await fetch(`${api}/api/config`, { headers: { cookie: forged } })).json();
+    expect(cfg.user).toBeNull();
+    const r = await fetch(`${api}/api/eventsub/subscribe`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel: 'streamer', sessionId: 'x' }) });
+    expect(r.status).toBe(401);
+  });
+
+  it('browser-held EventSub: server subscribes for the session, events map, drop resubscribes', async () => {
+    const cfg = await (await fetch(`${api}/api/config`, { headers: { cookie } })).json();
+    expect(cfg.eventsubUrl).toBe(`ws://127.0.0.1:${mockPort}/ws`);
     const events: any[] = [];
-    (async () => {
-      const dec = new TextDecoder();
-      let buf = '';
-      try {
-        for await (const chunk of res.body as any) {
-          buf += dec.decode(chunk);
-          let i;
-          while ((i = buf.indexOf('\n\n')) >= 0) {
-            const block = buf.slice(0, i);
-            buf = buf.slice(i + 2);
-            const line = block.split('\n').find((l) => l.startsWith('data: '));
-            if (line) events.push(JSON.parse(line.slice(6)));
-          }
-        }
-      } catch { /* aborted */ }
-    })();
-    await until(() => events.some((e) => e.type === 'status' && e.state === 'connected'));
-    expect(subscriptions.map((s) => s.type).sort()).toEqual(
-      ['channel.chat.clear', 'channel.chat.clear_user_messages', 'channel.chat.message', 'channel.chat.message_delete'],
-    );
-    expect(subscriptions[0].condition).toEqual({ broadcaster_user_id: '100', user_id: '42' });
+    const states: string[] = [];
+    const client = new EventSubClient({
+      url: cfg.eventsubUrl,
+      backoffBaseMs: 50,
+      subscribe: async (sessionId) => {
+        const r = await fetch(`${api}/api/eventsub/subscribe`, { method: 'POST', headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ channel: 'streamer', sessionId }) });
+        if (!r.ok) throw new SubscribeError(r.status, 'subscribe failed');
+      },
+      onEvent: (type, e) => { const ev = mapChatEvent(type, e); if (ev) events.push(ev); },
+      onStatus: (st) => states.push(st),
+    });
+    client.start();
+    try {
+      await until(() => states.includes('connected'));
+      expect(subscriptions.map((x) => x.type).sort()).toEqual(
+        ['channel.chat.clear', 'channel.chat.clear_user_messages', 'channel.chat.message', 'channel.chat.message_delete'],
+      );
+      expect(subscriptions[0].condition).toEqual({ broadcaster_user_id: '100', user_id: '42' });
+      expect(subscriptions[0].transport).toEqual({ method: 'websocket', session_id: 'sess1' });
 
-    const ws = sockets[0];
-    notify(ws, 'n1', 'channel.chat.message', { message_id: 'c1', chatter_user_id: '42', chatter_user_login: 'viewer', chatter_user_name: 'Viewer', color: '#00ff00', message: { text: 'hello hall' } });
-    notify(ws, 'n1', 'channel.chat.message', { message_id: 'c1', chatter_user_id: '42', chatter_user_login: 'viewer', chatter_user_name: 'Viewer', color: '#00ff00', message: { text: 'hello hall' } });
-    notify(ws, 'n2', 'channel.chat.message_delete', { message_id: 'c1' });
-    notify(ws, 'n3', 'channel.chat.clear_user_messages', { target_user_id: '42' });
-    notify(ws, 'n4', 'channel.chat.clear', {});
-    await until(() => events.some((e) => e.type === 'clear'));
-    expect(events.filter((e) => e.type === 'chat')).toHaveLength(1);
-    expect(events.find((e) => e.type === 'chat').message).toMatchObject({ id: 'c1', userId: '42', text: 'hello hall' });
-    expect(events.find((e) => e.type === 'delete')).toEqual({ type: 'delete', messageId: 'c1' });
-    expect(events.find((e) => e.type === 'clear_user')).toEqual({ type: 'clear_user', userId: '42' });
+      const ws = sockets[0];
+      notify(ws, 'n1', 'channel.chat.message', { message_id: 'c1', chatter_user_id: '42', chatter_user_login: 'viewer', chatter_user_name: 'Viewer', color: '#00ff00', message: { text: 'hello hall' } });
+      notify(ws, 'n1', 'channel.chat.message', { message_id: 'c1', chatter_user_id: '42', chatter_user_login: 'viewer', chatter_user_name: 'Viewer', color: '#00ff00', message: { text: 'hello hall' } });
+      notify(ws, 'n2', 'channel.chat.message_delete', { message_id: 'c1' });
+      notify(ws, 'n3', 'channel.chat.clear_user_messages', { target_user_id: '42' });
+      notify(ws, 'n4', 'channel.chat.clear', {});
+      await until(() => events.some((e) => e.type === 'clear'));
+      expect(events.filter((e) => e.type === 'chat')).toHaveLength(1);
+      expect(events.find((e) => e.type === 'chat').message).toMatchObject({ id: 'c1', userId: '42', text: 'hello hall' });
+      expect(events.find((e) => e.type === 'delete')).toEqual({ type: 'delete', messageId: 'c1' });
 
-    const join = await fetch(`${api}/api/hall/join`, { method: 'POST', headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ channel: 'streamer' }) });
-    expect(join.status).toBe(200);
-    await until(() => events.some((e) => e.type === 'presence' && e.participants.length === 1));
-    expect(events.filter((e) => e.type === 'presence').at(-1).participants[0]).toMatchObject({ userId: '42', displayName: 'Viewer', seat: 0 });
-
-    // Drop the EventSub socket: server backs off, reconnects, and subscribes again on the new session.
-    ws.terminate();
-    await until(() => events.some((e) => e.state === 'reconnecting'));
-    await until(() => subscriptions.length === 8, 10000);
-    expect(subscriptions[4].transport.session_id).toBe('sess2');
-    notify(sockets[1], 'n5', 'channel.chat.message', { message_id: 'c2', chatter_user_id: '7', chatter_user_login: 'other', chatter_user_name: 'Other', message: { text: 'after reconnect' } });
-    await until(() => events.filter((e) => e.type === 'chat').length === 2);
-
-    // Closing the browser connection tears down EventSub and removes the participant.
-    ctrl.abort();
-    await until(() => sockets[1].readyState === sockets[1].CLOSED, 5000);
+      // Drop the socket: the client backs off, reconnects, and the server subscribes the new session.
+      ws.terminate();
+      await until(() => states.includes('reconnecting'));
+      await until(() => subscriptions.length === 8, 10000);
+      expect(subscriptions[4].transport.session_id).toBe('sess2');
+      notify(sockets[1], 'n5', 'channel.chat.message', { message_id: 'c2', chatter_user_id: '7', chatter_user_login: 'other', chatter_user_name: 'Other', message: { text: 'after reconnect' } });
+      await until(() => events.filter((e) => e.type === 'chat').length === 2);
+    } finally {
+      client.stop();
+    }
   }, 30000);
+
+  it('hall presence: join, heartbeat keeps the seat, list, leave', async () => {
+    const post = (p: string) => fetch(`${api}/api/hall/${p}`, { method: 'POST', headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ channel: 'streamer' }) });
+    expect((await fetch(`${api}/api/hall/join`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"channel":"streamer"}' })).status).toBe(401);
+    const j1 = await (await post('join')).json();
+    expect(j1.seat).toBe(0);
+    expect((await (await post('join')).json()).seat).toBe(0); // heartbeat
+    const list = await (await fetch(`${api}/api/hall?channel=streamer`)).json();
+    expect(list.participants).toEqual([{ userId: '42', login: 'viewer', displayName: 'Viewer', seat: 0 }]);
+    await post('leave');
+    expect((await (await fetch(`${api}/api/hall?channel=streamer`)).json()).participants).toEqual([]);
+  });
+
   it('picks the top live stream that is not mature or content-labelled', async () => {
     const r = await fetch(`${api}/api/top`);
     expect(r.status).toBe(200);

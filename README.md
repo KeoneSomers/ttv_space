@@ -58,7 +58,13 @@ npm start            # production: server serves dist/ and the API on one port
 | Read chat | EventSub WebSocket: `channel.chat.message`, `channel.chat.message_delete`, `channel.chat.clear_user_messages`, `channel.chat.clear` | Signed-in user's token with **`user:read:chat`** |
 | Send chat (optional) | Helix `Send Chat Message` as the signed-in user | **`user:write:chat`**, only requested when `ENABLE_CHAT_SEND=1` |
 
-The server opens one EventSub WebSocket per open browser tab and relays events to that tab over Server-Sent Events. When the tab closes or switches channel, the socket and its subscriptions are closed. Twitch allows only a few WebSocket connections per user, so the cleanup matters.
+Each browser tab opens its own EventSub WebSocket straight to Twitch. Opening one needs no token. When Twitch welcomes the socket, the tab sends its session ID to the server (`POST /api/eventsub/subscribe`). The server then creates the four chat subscriptions with the signed-in user's token, so the token never reaches the page. When the tab closes or switches channel, its socket closes and Twitch drops its subscriptions. Twitch allows only a few WebSocket connections per user, so the cleanup matters.
+
+The server is stateless, which is what lets it run as a Vercel function:
+- **Sessions** live in an encrypted, httpOnly cookie (AES-256-GCM). Page scripts can't read it, and it can't be forged.
+- **The viewer count** is polled from the server every 60 s.
+- **Hall presence** is kept in Upstash Redis when configured, or in memory otherwise.
+- **Chat** never passes through the server at all.
 
 **Get Chatters is not used.** It needs broadcaster or moderator rights and returns a delayed list of chat connections, not video viewers. The app never tries to identify lurkers.
 
@@ -140,7 +146,7 @@ To use the player's other buttons (quality, settings, the mature-content gate), 
 
 | Avatar | Meaning |
 |---|---|
-| Coloured, named | **Participants**: signed-in users who pressed **J** (join the hall) in this room. They stand in the front-centre spots of the crowd (the server assigns one of 48). Their Twitch messages are matched by **Twitch user ID** and show as bubbles over them. Presence lives in server memory and disappears when their tab closes. |
+| Coloured, named | **Participants**: signed-in users who pressed **J** (join the hall) in this room. They stand in the front-centre spots of the crowd (the server assigns one of 48). Their Twitch messages are matched by **Twitch user ID** and show as bubbles over them. A joined tab sends a heartbeat every 20 s, and a spot expires 45 s after the last one, so closing the tab leaves the hall. Other people see joins within about 8 s, which is how often the list is polled. Presence is kept in Upstash Redis when configured (needed on Vercel), or in the server's memory otherwise. |
 | A lit-up figure in the audience | **Chatters**: Twitch chatters who have *not* joined the hall. Each message appears as a bubble ("name: message", with Twitch **emotes** drawn inline, as they are on the stage chat display) over a figure picked at random from anyone in the audience, which lights up cyan while it shows (8 s). A chatter keeps the same figure while no one else holds it. When every figure is taken, a random one is used. Distant bubbles are drawn larger, so they stay readable anywhere in a huge arena. Emotes come from EventSub's message fragments: the server passes on only an emote's id and code. The browser loads the image from Twitch's public emote CDN, which allows cross-origin use. |
 | Muted colours, unnamed | **Fictional crowd**: one figure per Twitch-reported viewer, so you can see how many people are watching. The arcs start on the hall floor about 4 m from the stage, leaving an open **hangout space** in front of it: rugs, beanbags, couches, poufs, coffee tables, plants and floor lamps on either side of the aisle. The arcs fill the rest of the semicircle. They carry on up a procedural **stadium**, each row raised above the one in front so the back rows can still see. Like a real theatre, the tiers come in sections of five rows. Each section ends in a walkway landing, and the next starts 0.9 m higher behind a lit parapet. Stairs in the centre aisle climb each landing, in steps you can walk up. It fills front to back and grows (more tiers, a taller hall) or shrinks as the count changes. The server polls the count every 60 s; demo mode drifts it every few seconds. Each figure has a slightly random position, size and turn, so there are no grid lines. They sway, and about a third of them jump now and then. The motion runs in the vertex shader, so the whole crowd is one instanced draw call, capped at 120,000 figures. Joined people stand in the front-row spots in place of a figure and count toward the total. Without a viewer count (no server credentials), 150 figures are shown. Turn the fictional crowd off with **C**. |
 
@@ -150,11 +156,11 @@ The viewer count is on two **scoreboards** on the front wall, one on each side o
 
 - The 3D chat display (right of the stage screen, angled toward the middle of the room) shows a bounded live feed (last 60 messages) as **plain text** drawn with canvas `fillText`, never HTML, with emotes drawn inline as images.
 - Message deletion, clearing a user's messages and clearing the channel are applied to the chat display and the bubbles.
-- Messages are deduplicated by Twitch message ID, both on the server (EventSub message ID) and in the browser. A delete that arrives before its message still blocks that message.
+- Messages are deduplicated by EventSub message ID and Twitch message ID in the browser. A delete that arrives before its message still blocks that message.
 - Reconnection uses exponential backoff with jitter:
-  - between the server and Twitch: keepalive timeouts, `session_reconnect` migration (no resubscribe), and full resubscribe after a drop;
-  - between the browser and the server.
-- No chat is stored. The server relays messages and forgets them, and the browser keeps only the in-memory buffer.
+  - The browser's EventSub socket handles keepalive timeouts and `session_reconnect` migration (no resubscribe needed).
+  - After a drop, it does a full resubscribe through the server.
+- No chat is stored. Chat goes straight from Twitch to the browser, which keeps only the in-memory buffer.
 
 ### Audio
 
@@ -184,34 +190,41 @@ Some regions also require Twitch age verification for mature content. That has t
 | Variable | Default | Notes |
 |---|---|---|
 | `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | none | Required for real chat, sign-in and channel validation |
-| `TWITCH_REDIRECT_URI` | `http://localhost:5173/auth/callback` | Must match the app console exactly |
+| `TWITCH_REDIRECT_URI` | `<this site>/auth/callback` | Optional. If unset, it is built from the address the site was visited on. Whatever it ends up as must be registered in the Twitch console |
 | `API_PORT` | `8787` | API port in dev. In production, `PORT` is used if `API_PORT` is unset |
 | `ENABLE_CHAT_SEND` | `0` | `1` adds the `user:write:chat` scope and a send box |
-| `SESSION_SECRET` | none | Reserved. Sessions are random 256-bit IDs held in memory |
+| `SESSION_SECRET` | derived from the client secret | Optional. The key for the encrypted session cookie. Changing it signs everyone out |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` (or `KV_REST_API_URL`, `KV_REST_API_TOKEN`) | none | Optional. Shared store for "join the hall". Needed on Vercel; without it, presence is per server instance |
 
-For production, run `npm run build && npm start` behind HTTPS and register `https://your.domain/auth/callback`. Sessions and presence are in memory, so use a single server instance.
+
 
 ## Hosting
 
-There are two ways to put it online.
+### Vercel (recommended)
 
-### Vercel (static: the 3D hall, the player and demo mode)
+The whole app runs on Vercel, including chat, sign-in, viewer counts and "join the hall". The site is built by Vite, and the API runs as one serverless function (`api/index.ts`), routed by `vercel.json`.
 
-The repo includes a `vercel.json`, so on Vercel you only need **Add New → Project → import this repo → Deploy**. No settings or environment variables are needed. Vercel builds the Vite site from `dist/`.
+1. **Import the repo.** On vercel.com: **Add New → Project**, pick `ttv_space`, and keep the defaults. Don't deploy yet; open **Environment Variables** first.
+2. **Add the Twitch keys.** Use the same values as your local `.env`:
+   - `TWITCH_CLIENT_ID`
+   - `TWITCH_CLIENT_SECRET`
+3. **Deploy.** Note the address Vercel gives you, e.g. `https://ttv-space.vercel.app`.
+4. **Register the sign-in URL with Twitch.** In the [Twitch developer console](https://dev.twitch.tv/console/apps), open your app and add `https://YOUR-VERCEL-ADDRESS/auth/callback` as an OAuth Redirect URL, next to the localhost one. Twitch only sends sign-ins back to registered URLs.
+5. **Add the hall-presence store** (for "join the hall"). In the Vercel project: **Storage → Create Database → Upstash for Redis** (free tier), and connect it to the project. This adds its environment variables for you. Then **redeploy** (Deployments → ⋯ → Redeploy) so the function picks them up.
 
-That deploy gives you the 3D theatre, the official player for any `/?channel=NAME` link, and demo mode (`/?demo=1`). Twitch accepts the Vercel domain as the player's `parent` automatically, because the page passes its own hostname.
+That's it. Visiting the bare address opens the top safe live stream. Sign-in, chat bubbles, live viewer counts and joining the hall all work. Every visitor signs in with their own Twitch account.
 
-**What it doesn't give you:** live chat, Twitch sign-in, joining the hall, the live viewer count, channel decor and the automatic top-stream pick. Those need the Node server in `server/`, which keeps a WebSocket open to Twitch and streams events to each browser. Vercel's serverless functions can't hold those long-lived connections. Without the server, the app falls back as it does locally: the player still works and the crowd shows 150 figures.
+Notes:
+- Don't set `TWITCH_REDIRECT_URI` on Vercel. Left unset, it follows whatever address the site is visited on, so it works for preview deploys too, as long as that address is registered with Twitch. If you add a custom domain, register `https://your-domain/auth/callback` as well.
+- Each viewer's browser polls the API: the viewer count every 60 s, and the hall list every 8 s (20 s heartbeats while joined). That's comfortably inside Vercel's free tier for sharing with friends. For big audiences, keep an eye on function invocations in Vercel's usage page.
+- Never commit `.env`; it is git-ignored. Secrets go in Vercel's Environment Variables.
 
-### Full app (any Node host)
+### Any Node host
 
-To get everything, run the server on a host that keeps a Node process running, such as Railway, Render or Fly.io:
-
-1. Build command `npm install && npm run build`, start command `npm start`. The server serves the built site and the API on one port (`PORT`).
-2. Set the environment variables from `.env.example`: `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET`, and `TWITCH_REDIRECT_URI=https://YOUR-DOMAIN/auth/callback`.
-3. Add that same redirect URL to your app in the Twitch developer console.
-
-Never commit `.env`; it is git-ignored. Set the secrets in the host's dashboard.
+Railway, Render, Fly.io or your own server also work:
+1. Build command `npm install && npm run build`; start command `npm start`. One process serves the site and the API on `PORT`.
+2. Set `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET`, and register `https://your-domain/auth/callback` with Twitch.
+3. Presence stays in memory, which is fine for a single instance. Add the Upstash variables if you run more than one.
 
 ## Tests
 
@@ -220,7 +233,7 @@ Never commit `.env`; it is git-ignored. Set the secrets in the host's dashboard.
 - `tests/channel.test.ts`: channel/URL parsing and backoff.
 - `tests/store.test.ts`: dedupe, bounded buffer, delete, clear-user, clear, delete-before-message, and reset on channel switch.
 - `tests/eventsub.test.ts`: the EventSub client against a local WebSocket server. Covers welcome → subscribe, duplicate delivery, `session_reconnect` migration, drop → backoff → resubscribe, auth failure, and keepalive timeout.
-- `tests/server.e2e.test.ts`: the **real server** against a mock Twitch (OAuth + Helix + EventSub). Covers the sign-in code flow (no tokens reach the browser), channel validation, the 4 chat subscriptions with the correct condition, chat/delete/clear-user/clear relayed over SSE with duplicates dropped, hall join → presence, resubscribe after a dropped socket, and teardown when the tab closes.
+- `tests/server.e2e.test.ts`: the **real server** against a mock Twitch (OAuth + Helix + EventSub). Covers the sign-in code flow (no tokens reach the browser), channel validation, the encrypted session cookie (not forgeable, no tokens inside readable form), the 4 chat subscriptions created for a browser-held EventSub socket with the correct condition and session ID, chat/delete/clear-user/clear mapped with duplicates dropped, resubscribe after a dropped socket, and hall join / heartbeat / list / leave.
 
 In the browser, `window.__t3d` exposes `store`, `crowd`, `state` and (in demo mode) `demo` for manual checks.
 

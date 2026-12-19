@@ -8,6 +8,7 @@ export const OAUTH = process.env.TWITCH_OAUTH_URL ?? 'https://id.twitch.tv/oauth
 export interface TwitchConfig {
   clientId: string;
   clientSecret: string;
+  /** Fixed OAuth redirect URL, or '' to use https://<the request's host>/auth/callback. */
   redirectUri: string;
   chatSend: boolean;
 }
@@ -15,7 +16,7 @@ export interface TwitchConfig {
 export function loadConfig(): TwitchConfig | null {
   const clientId = process.env.TWITCH_CLIENT_ID?.trim();
   const clientSecret = process.env.TWITCH_CLIENT_SECRET?.trim();
-  const redirectUri = process.env.TWITCH_REDIRECT_URI?.trim() || 'http://localhost:5173/auth/callback';
+  const redirectUri = process.env.TWITCH_REDIRECT_URI?.trim() || '';
   if (!clientId || !clientSecret) return null;
   return { clientId, clientSecret, redirectUri, chatSend: process.env.ENABLE_CHAT_SEND === '1' };
 }
@@ -37,10 +38,10 @@ export function scopesFor(cfg: TwitchConfig): string[] {
   return cfg.chatSend ? ['user:read:chat', 'user:write:chat'] : ['user:read:chat'];
 }
 
-export function authorizeUrl(cfg: TwitchConfig, state: string): string {
+export function authorizeUrl(cfg: TwitchConfig, state: string, redirectUri: string): string {
   const p = new URLSearchParams({
     client_id: cfg.clientId,
-    redirect_uri: cfg.redirectUri,
+    redirect_uri: redirectUri,
     response_type: 'code',
     scope: scopesFor(cfg).join(' '),
     state,
@@ -59,13 +60,13 @@ async function form(url: string, body: Record<string, string>): Promise<any> {
   return json;
 }
 
-export async function exchangeCode(cfg: TwitchConfig, code: string): Promise<UserTokens> {
+export async function exchangeCode(cfg: TwitchConfig, code: string, redirectUri: string): Promise<UserTokens> {
   const j = await form(`${OAUTH}/token`, {
     client_id: cfg.clientId,
     client_secret: cfg.clientSecret,
     code,
     grant_type: 'authorization_code',
-    redirect_uri: cfg.redirectUri,
+    redirect_uri: redirectUri,
   });
   return { accessToken: j.access_token, refreshToken: j.refresh_token, scopes: j.scope ?? [] };
 }
