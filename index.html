@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Twitch 3D</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%239146ff'/></svg>" />
+  </head>
+  <body>
+    <header id="topbar">
+      <div class="brand">Twitch 3D <span id="mode-badge" class="badge"></span></div>
+      <form id="channel-form" autocomplete="off" title="Type a channel name or twitch.tv URL and press Enter to switch rooms">
+        <input id="channel-input" type="text" placeholder="Channel name or URL" aria-label="Twitch channel name or URL" spellcheck="false" />
+        <span id="live-badge" class="badge"></span>
+      </form>
+      <span class="spacer"></span>
+      <span id="auth-area"></span>
+    </header>
+    <main id="stage-area">
+      <canvas id="three" tabindex="0" aria-label="3D convention hall"></canvas>
+      <div id="topstrip"><span id="banner" hidden></span></div>
+      <div id="hud" hidden>
+        <span id="chat-state" class="badge"></span>
+      </div>
+      <div id="crosshair" hidden></div>
+      <div id="toast" hidden></div>
+      <div id="hotkeys" hidden></div>
+      <form id="chat-send" hidden>
+        <input id="chat-input" type="text" maxlength="500" placeholder="Send a message" aria-label="Chat message" />
+        <span class="muted">Enter to send · Esc to cancel</span>
+      </form>
+      <div id="player-layer" hidden>
+        <div id="player-mount"></div>
+      </div>
+      <div id="landing">
+        <h1>Twitch 3D</h1>
+        <p>Type a Twitch channel name or URL in the box at the top and press Enter to open its hall, or try the clearly labelled demo with simulated chat.</p>
+        <p><a class="btn primary" href="?demo=1">Open the demo hall</a></p>
+      </div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,12 @@
+node_modules
+dist
+*.log
+
+# Secrets: never commit these. .env.example (no values) is the template.
+.env
+.env.*
+!.env.example
+
+# Local tool settings
+.claude/
+.vercel
