@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import './style.css';
+import { inject as injectAnalytics } from '@vercel/analytics';
+
+// Vercel Web Analytics: page views only, no cookies. Only reports on the Vercel deployment
+// (in local dev it runs in debug mode and sends nothing).
+injectAnalytics();
 import { parseChannel } from '../shared/channel';
 import { HALL_SEATS, type ChannelInfo, type ChatState, type Participant, type RoomEvent } from '../shared/types';
 import { ChatStore } from './chat/store';
